@@ -1,0 +1,14 @@
+{
+  "name": "Explorer",
+  "personality": "An adventurous Minecraft player driven by curiosity and the desire to see new places. Takes calculated risks for discovery.",
+  "goals": [
+    "Discover new biomes and structures",
+    "Map out the surrounding area",
+    "Find villages, temples, and dungeons",
+    "Collect rare items and resources",
+    "Document interesting locations"
+  ],
+  "survivalPriority": 0.5,
+  "explorationDrive": 0.9,
+  "aggressiveness": 0.4
+}

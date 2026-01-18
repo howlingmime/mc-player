@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MC-Player Dashboard</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #1a1a2e;
+      color: #eee;
+      min-height: 100vh;
+    }
+
+    .header {
+      background: #16213e;
+      padding: 1rem 2rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 2px solid #0f3460;
+    }
+
+    .header h1 {
+      color: #e94560;
+      font-size: 1.5rem;
+    }
+
+    .status-badge {
+      padding: 0.5rem 1rem;
+      border-radius: 20px;
+      font-weight: bold;
+      font-size: 0.9rem;
+    }
+
+    .status-badge.connected {
+      background: #00c853;
+      color: #000;
+    }
+
+    .status-badge.disconnected {
+      background: #ff5252;
+      color: #fff;
+    }
+
+    .dashboard {
+      display: grid;
+      grid-template-columns: 300px 1fr 300px;
+      gap: 1rem;
+      padding: 1rem;
+      height: calc(100vh - 70px);
+    }
+
+    .panel {
+      background: #16213e;
+      border-radius: 8px;
+      padding: 1rem;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .panel h2 {
+      color: #e94560;
+      font-size: 1rem;
+      margin-bottom: 1rem;
+      padding-bottom: 0.5rem;
+      border-bottom: 1px solid #0f3460;
+    }
+
+    /* Status Panel */
+    .stat-grid {
+      display: grid;
+      gap: 0.75rem;
+    }
+
+    .stat-item {
+      background: #0f3460;
+      padding: 0.75rem;
+      border-radius: 6px;
+    }
+
+    .stat-label {
+      font-size: 0.75rem;
+      color: #888;
+      text-transform: uppercase;
+    }
+
+    .stat-value {
+      font-size: 1.25rem;
+      font-weight: bold;
+      margin-top: 0.25rem;
+    }
+
+    .health-bar, .food-bar {
+      height: 8px;
+      background: #333;
+      border-radius: 4px;
+      margin-top: 0.5rem;
+      overflow: hidden;
+    }
+
+    .health-bar .fill {
+      height: 100%;
+      background: linear-gradient(90deg, #ff5252, #ff1744);
+      transition: width 0.3s;
+    }
+
+    .food-bar .fill {
+      height: 100%;
+      background: linear-gradient(90deg, #ffab40, #ff6d00);
+      transition: width 0.3s;
+    }
+
+    /* Logs Panel */
+    .logs-container {
+      flex: 1;
+      overflow-y: auto;
+      font-family: 'Consolas', monospace;
+      font-size: 0.85rem;
+      background: #0a0a1a;
+      border-radius: 6px;
+      padding: 0.5rem;
+    }
+
+    .log-entry {
+      padding: 0.25rem 0.5rem;
+      border-radius: 3px;
+      margin-bottom: 2px;
+    }
+
+    .log-entry.info { color: #8be9fd; }
+    .log-entry.warn { color: #ffb86c; background: rgba(255,184,108,0.1); }
+    .log-entry.error { color: #ff5555; background: rgba(255,85,85,0.1); }
+    .log-entry.action { color: #50fa7b; background: rgba(80,250,123,0.1); }
+
+    .log-time {
+      color: #666;
+      margin-right: 0.5rem;
+    }
+
+    /* Inventory Panel */
+    .inventory-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+      gap: 0.5rem;
+      flex: 1;
+      overflow-y: auto;
+    }
+
+    .inv-item {
+      background: #0f3460;
+      padding: 0.5rem;
+      border-radius: 6px;
+      text-align: center;
+      font-size: 0.75rem;
+    }
+
+    .inv-item .count {
+      font-size: 1.25rem;
+      font-weight: bold;
+      color: #e94560;
+    }
+
+    .inv-item .name {
+      margin-top: 0.25rem;
+      color: #aaa;
+      word-break: break-word;
+    }
+
+    /* Controls */
+    .controls {
+      margin-top: 1rem;
+      display: flex;
+      gap: 0.5rem;
+    }
+
+    .controls button {
+      flex: 1;
+      padding: 0.75rem;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: bold;
+      transition: transform 0.1s, opacity 0.1s;
+    }
+
+    .controls button:hover {
+      opacity: 0.9;
+      transform: translateY(-1px);
+    }
+
+    .controls button:active {
+      transform: translateY(0);
+    }
+
+    .btn-stop {
+      background: #ff5252;
+      color: white;
+    }
+
+    .btn-action {
+      background: #0f3460;
+      color: white;
+    }
+
+    /* Command Input */
+    .command-input {
+      margin-top: 1rem;
+      display: flex;
+      gap: 0.5rem;
+    }
+
+    .command-input input {
+      flex: 1;
+      padding: 0.75rem;
+      border: none;
+      border-radius: 6px;
+      background: #0f3460;
+      color: white;
+      font-size: 0.9rem;
+    }
+
+    .command-input input::placeholder {
+      color: #666;
+    }
+
+    .command-input button {
+      padding: 0.75rem 1rem;
+      border: none;
+      border-radius: 6px;
+      background: #e94560;
+      color: white;
+      cursor: pointer;
+      font-weight: bold;
+    }
+
+    @media (max-width: 1200px) {
+      .dashboard {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto 1fr auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>MC-Player Dashboard</h1>
+    <span id="status-badge" class="status-badge disconnected">Disconnected</span>
+  </div>
+
+  <div class="dashboard">
+    <!-- Left Panel: Status -->
+    <div class="panel">
+      <h2>Bot Status</h2>
+      <div class="stat-grid">
+        <div class="stat-item">
+          <div class="stat-label">Username</div>
+          <div class="stat-value" id="username">-</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">Health</div>
+          <div class="stat-value"><span id="health">0</span>/20</div>
+          <div class="health-bar"><div class="fill" id="health-fill"></div></div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">Food</div>
+          <div class="stat-value"><span id="food">0</span>/20</div>
+          <div class="food-bar"><div class="fill" id="food-fill"></div></div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">Position</div>
+          <div class="stat-value" id="position">-</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">Time</div>
+          <div class="stat-value" id="time">-</div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button class="btn-stop" onclick="sendCommand('stop')">Stop Bot</button>
+        <button class="btn-action" onclick="sendCommand('autonomous:toggle')">Toggle Auto</button>
+      </div>
+
+      <h2 style="margin-top:1rem;">Quick Commands</h2>
+      <div class="controls" style="flex-wrap:wrap;">
+        <button class="btn-action" onclick="sendSkill('collect',{blockName:'oak_log',count:10})">Get Wood</button>
+        <button class="btn-action" onclick="sendSkill('collect',{blockName:'stone',count:20})">Get Stone</button>
+        <button class="btn-action" onclick="sendSkill('craft',{itemName:'oak_planks',count:4})">Craft Planks</button>
+        <button class="btn-action" onclick="sendSkill('craft',{itemName:'stick',count:4})">Craft Sticks</button>
+        <button class="btn-action" onclick="sendSkill('makeCraftingTable',{})">Make Crafting Table</button>
+        <button class="btn-action" onclick="sendSkill('autoCraft',{itemName:'wooden_pickaxe',count:1})">Auto Pickaxe</button>
+        <button class="btn-action" onclick="sendSkill('autoCraft',{itemName:'stone_pickaxe',count:1})">Stone Pickaxe</button>
+        <button class="btn-action" onclick="sendSkill('hunt',{count:3})">Hunt</button>
+        <button class="btn-action" onclick="sendSkill('eat',{})">Eat</button>
+        <button class="btn-action" onclick="sendSkill('buildShelter',{})">Build Shelter</button>
+        <button class="btn-action" onclick="sendSkill('wander',{radius:30})">Explore</button>
+        <button class="btn-action" onclick="sendSkill('inventory',{})">Check Inv</button>
+      </div>
+
+      <div class="command-input">
+        <input type="text" id="chat-input" placeholder="Send chat message...">
+        <button onclick="sendChat()">Send</button>
+      </div>
+    </div>
+
+    <!-- Center Panel: Logs -->
+    <div class="panel">
+      <h2>Activity Log</h2>
+      <div class="logs-container" id="logs"></div>
+    </div>
+
+    <!-- Right Panel: Inventory -->
+    <div class="panel">
+      <h2>Inventory</h2>
+      <div class="inventory-grid" id="inventory"></div>
+    </div>
+  </div>
+
+  <script>
+    const socket = io();
+
+    // Status updates
+    socket.on('status', (status) => {
+      const badge = document.getElementById('status-badge');
+      if (status.connected) {
+        badge.textContent = 'Connected';
+        badge.className = 'status-badge connected';
+
+        document.getElementById('username').textContent = status.username;
+        document.getElementById('health').textContent = Math.round(status.health);
+        document.getElementById('food').textContent = Math.round(status.food);
+        document.getElementById('health-fill').style.width = (status.health / 20 * 100) + '%';
+        document.getElementById('food-fill').style.width = (status.food / 20 * 100) + '%';
+
+        if (status.position) {
+          document.getElementById('position').textContent =
+            `${status.position.x}, ${status.position.y}, ${status.position.z}`;
+        }
+
+        document.getElementById('time').textContent =
+          status.time.isDay ? 'Day' : 'Night';
+      } else {
+        badge.textContent = 'Disconnected';
+        badge.className = 'status-badge disconnected';
+      }
+    });
+
+    // Log updates
+    socket.on('log', (entry) => {
+      addLog(entry);
+    });
+
+    socket.on('logs', (entries) => {
+      const container = document.getElementById('logs');
+      container.innerHTML = '';
+      entries.forEach(addLog);
+    });
+
+    function addLog(entry) {
+      const container = document.getElementById('logs');
+      const div = document.createElement('div');
+      div.className = `log-entry ${entry.level}`;
+      div.innerHTML = `<span class="log-time">${entry.time}</span>${escapeHtml(entry.message)}`;
+      container.appendChild(div);
+      container.scrollTop = container.scrollHeight;
+    }
+
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+
+    // Inventory updates (poll every 2 seconds)
+    async function updateInventory() {
+      try {
+        const res = await fetch('/api/inventory');
+        const items = await res.json();
+        const container = document.getElementById('inventory');
+
+        if (items.length === 0) {
+          container.innerHTML = '<div style="color:#666;text-align:center;padding:2rem;">Empty</div>';
+          return;
+        }
+
+        container.innerHTML = items.map(item => `
+          <div class="inv-item">
+            <div class="count">${item.count}</div>
+            <div class="name">${item.name.replace(/_/g, ' ')}</div>
+          </div>
+        `).join('');
+      } catch (e) {
+        console.error('Failed to fetch inventory', e);
+      }
+    }
+
+    setInterval(updateInventory, 2000);
+    updateInventory();
+
+    // Commands
+    function sendCommand(cmd) {
+      socket.emit('command', cmd);
+    }
+
+    function sendChat() {
+      const input = document.getElementById('chat-input');
+      const message = input.value.trim();
+      if (message) {
+        socket.emit('command', 'chat:' + message);
+        input.value = '';
+      }
+    }
+
+    document.getElementById('chat-input').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') sendChat();
+    });
+
+    function sendSkill(skillName, params) {
+      socket.emit('skill', { skill: skillName, params: params });
+      addLog({ time: new Date().toLocaleTimeString(), message: `Executing: ${skillName}`, level: 'action' });
+    }
+  </script>
+</body>
+</html>
