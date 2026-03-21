@@ -5,6 +5,8 @@ import type { SkillRegistry } from '../skills/index.js';
 import type { AgentMemory } from './memory.js';
 import type { GoalManager } from './goals.js';
 import type { Prompter } from './prompter.js';
+import type { IdleBehaviors } from './behaviors.js';
+import type { Personality } from './personality.js';
 import { getWorldContext } from './memory.js';
 import type { Message } from '../llm/index.js';
 
@@ -16,6 +18,8 @@ export class SelfLoop {
   private goals: GoalManager;
   private prompter: Prompter;
   private config: Config;
+  private idleBehaviors: IdleBehaviors | null = null;
+  private personality: Personality | null = null;
 
   private running = false;
   private loopInterval: NodeJS.Timeout | null = null;
@@ -46,6 +50,14 @@ export class SelfLoop {
     this.goals = goals;
     this.prompter = prompter;
     this.config = config;
+  }
+
+  setIdleBehaviors(idle: IdleBehaviors) {
+    this.idleBehaviors = idle;
+  }
+
+  setPersonality(personality: Personality) {
+    this.personality = personality;
   }
 
   start() {
@@ -166,9 +178,20 @@ export class SelfLoop {
   }
 
   private async makeDecision() {
+    // Update emotional state based on game events
+    if (this.personality) {
+      this.personality.reactToGameState();
+    }
+
     // Check for emergency situations first
     const emergency = this.checkEmergency();
     if (emergency) {
+      // React emotionally to emergencies
+      if (this.personality) {
+        if (emergency === 'low_health') this.personality.updateMood('scared', 0.9, 'very low health!');
+        else if (emergency === 'hostile_nearby') this.personality.updateMood('nervous', 0.8, 'hostile mob approaching');
+        else if (emergency === 'drowning') this.personality.updateMood('scared', 1.0, 'drowning!');
+      }
       await this.handleEmergency(emergency);
       return;
     }
@@ -219,8 +242,14 @@ export class SelfLoop {
         this.lastActions.shift();
       }
 
+      // Suppress idle behaviors while executing an action
+      if (this.idleBehaviors) this.idleBehaviors.setBusy(true);
+
       this.lastActionTime = Date.now();
       const result = await this.skills.execute(response.action.skill, response.action.params);
+
+      // Resume idle behaviors
+      if (this.idleBehaviors) this.idleBehaviors.setBusy(false);
 
       // Record the action
       this.memory.recordAction(
@@ -231,6 +260,22 @@ export class SelfLoop {
       );
 
       console.log(`[SelfLoop] Result: ${result.message}`);
+
+      // Update mood based on action results
+      if (this.personality) {
+        if (result.success) {
+          // Successful crafting or building → pride
+          if (['autoCraft', 'craft', 'build'].includes(response.action.skill)) {
+            this.personality.updateMood('proud', 0.7, `successfully ${response.action.skill}: ${result.message}`);
+          } else if (['collect', 'findAndMine'].includes(response.action.skill)) {
+            this.personality.updateMood('happy', 0.5, `gathered resources`);
+          } else if (response.action.skill === 'hunt') {
+            this.personality.updateMood('excited', 0.6, `successful hunt`);
+          }
+        } else {
+          this.personality.updateMood('frustrated', 0.5, `failed: ${result.message}`);
+        }
+      }
 
       // Add result to conversation history
       this.conversationHistory.push({

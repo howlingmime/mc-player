@@ -3,12 +3,14 @@ import type { SkillRegistry } from '../skills/index.js';
 import type { AgentMemory } from './memory.js';
 import type { GoalManager } from './goals.js';
 import type { Message } from '../llm/index.js';
+import type { Personality } from './personality.js';
 
 export class Prompter {
   private profile: BotProfile;
   private skills: SkillRegistry;
   private memory: AgentMemory;
   private goals: GoalManager;
+  private personality: Personality | null = null;
 
   constructor(profile: BotProfile, skills: SkillRegistry, memory: AgentMemory, goals: GoalManager) {
     this.profile = profile;
@@ -17,12 +19,27 @@ export class Prompter {
     this.goals = goals;
   }
 
+  setPersonality(personality: Personality) {
+    this.personality = personality;
+  }
+
   buildSystemPrompt(): string {
-    return `You are ${this.profile.name}, an AI player in Minecraft.
+    let moodSection = '';
+    let socialSection = '';
+
+    if (this.personality) {
+      moodSection = `\n=== YOUR EMOTIONAL STATE ===\n${this.personality.getMoodContext()}\n`;
+      const social = this.personality.getSocialContext();
+      if (social) {
+        socialSection = `\n=== SOCIAL AWARENESS ===\n${social}\n`;
+      }
+    }
+
+    return `You are ${this.profile.name}, an AI player in Minecraft. You are NOT a robot or assistant - you are a CHARACTER living in this world.
 
 PERSONALITY:
 ${this.profile.personality}
-
+${moodSection}${socialSection}
 YOUR GOALS:
 ${this.profile.goals.map((g, i) => `${i + 1}. ${g}`).join('\n')}
 
@@ -60,7 +77,8 @@ IMPORTANT RULES:
 7. NEVER dig straight down
 8. If hungry (food < 10) → hunt animals
 9. For any tool: just use autoCraft - it figures out what's needed!
-10. Use EXACT player usernames from "Online players" list`;
+10. Use EXACT player usernames from "Online players" list
+11. Let your mood influence your decisions - if bored, explore; if scared, prioritize safety`;
   }
 
   buildContextPrompt(worldContext: string): string {
@@ -98,30 +116,50 @@ IMPORTANT RULES:
   }
 
   buildChatResponsePrompt(username: string, message: string, worldContext: string): Message[] {
+    let relationshipContext = '';
+    if (this.personality) {
+      const rel = this.personality.getRelationship(username);
+      if (rel) {
+        relationshipContext = `\nYour history with ${username}: ${rel.interactions} conversations, you feel ${rel.sentiment > 0.3 ? 'friendly' : rel.sentiment < -0.3 ? 'wary' : 'neutral'} toward them.`;
+        if (rel.notes.length > 0) {
+          relationshipContext += ` Notes: ${rel.notes.slice(-3).join('; ')}`;
+        }
+      } else {
+        relationshipContext = `\nYou haven't talked to ${username} before - this is your first conversation!`;
+      }
+    }
+
     return [
       { role: 'system', content: this.buildSystemPrompt() },
       {
         role: 'user',
         content: `${worldContext}
+${relationshipContext}
 
-A player named "${username}" said: "${message}"
+"${username}" said to you: "${message}"
 
-Respond naturally and helpfully. If they're asking you to do something, include an action in your response.
-If it's just conversation, you can respond without an action.
+Respond like a REAL person playing Minecraft would - casual, natural, with personality.
+- Use your current mood to color your response
+- If they're being friendly, be friendly back
+- If they ask you to do something, do it but respond naturally (not like a servant)
+- Feel free to ask questions, make jokes, share opinions, or express emotions
+- Keep messages short and natural (1-2 sentences, under 150 chars)
+- If they're chatting, chat back! You're a person, not a command interface
 
 Response format (JSON):
 \`\`\`json
 {
   "reasoning": "Why you're responding this way",
-  "message": "Your chat response to the player",
+  "message": "Your casual, in-character chat response",
   "action": {
     "skill": "skillName",
     "params": {}
-  }
+  },
+  "playerNote": "optional - something to remember about this player for next time"
 }
 \`\`\`
 
-The action field is optional - only include it if you need to do something.`
+The action and playerNote fields are optional.`
       },
     ];
   }

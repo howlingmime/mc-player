@@ -7,6 +7,8 @@ import { AgentMemory, getWorldContext } from './memory.js';
 import { GoalManager, createSurvivalGoals } from './goals.js';
 import { Prompter } from './prompter.js';
 import { SelfLoop } from './self-loop.js';
+import { IdleBehaviors } from './behaviors.js';
+import { Personality } from './personality.js';
 
 export interface Agent {
   start(): void;
@@ -27,6 +29,13 @@ export function createAgent(
   const goals = new GoalManager();
   const prompter = new Prompter(config.profile, skills, memory, goals);
 
+  // Lifelike systems
+  const idleBehaviors = new IdleBehaviors(bot);
+  const personality = new Personality(bot, llm, config.profile);
+
+  // Wire personality into prompter for mood/social context
+  prompter.setPersonality(personality);
+
   let selfLoop: SelfLoop | null = null;
   let running = false;
 
@@ -42,7 +51,14 @@ export function createAgent(
 
       console.log(`[Agent] Starting ${config.profile.name}`);
 
+      // Start lifelike systems
+      idleBehaviors.start();
+      personality.start();
+      console.log('[Agent] Idle behaviors and personality active');
+
       selfLoop = new SelfLoop(bot, llm, skills, memory, goals, prompter, config);
+      selfLoop.setIdleBehaviors(idleBehaviors);
+      selfLoop.setPersonality(personality);
       selfLoop.start();
     },
 
@@ -52,6 +68,9 @@ export function createAgent(
 
       console.log('[Agent] Stopping');
 
+      idleBehaviors.stop();
+      personality.stop();
+
       if (selfLoop) {
         selfLoop.stop();
         selfLoop = null;
@@ -60,6 +79,17 @@ export function createAgent(
 
     async handleChat(username: string, message: string) {
       console.log(`[Agent] Chat from ${username}: ${message}`);
+
+      // Record this interaction in personality system
+      personality.recordInteraction(username, message, 0.1); // Default slightly positive
+
+      // Update mood - someone is talking to us!
+      const rel = personality.getRelationship(username);
+      if (rel && rel.interactions > 3) {
+        personality.updateMood('happy', 0.6, `chatting with friend ${username}`);
+      } else {
+        personality.updateMood('curious', 0.5, `${username} is talking to me`);
+      }
 
       const worldContext = getWorldContext(bot);
       const messages = prompter.buildChatResponsePrompt(username, message, worldContext);
@@ -76,6 +106,13 @@ export function createAgent(
             );
             if (parsed.message) {
               bot.chat(parsed.message);
+            }
+            // Save player note if provided
+            if (parsed.playerNote && typeof parsed.playerNote === 'string') {
+              personality.addPlayerNote(username, parsed.playerNote);
+              if (config.agent.debug) {
+                console.log(`[Agent] Noted about ${username}: ${parsed.playerNote}`);
+              }
             }
           } catch {
             // If not JSON, just use content directly (first 256 chars)
@@ -104,6 +141,8 @@ export function createAgent(
         }
       } catch (error) {
         console.error('[Agent] Error handling chat:', error);
+        // Even on error, try to respond naturally
+        bot.chat("Hmm, give me a sec... I got distracted");
       }
     },
 
@@ -120,14 +159,24 @@ export function createAgent(
   bot.on('death', () => {
     const pos = bot.entity?.position;
     memory.recordDeath('unknown', pos ? { x: pos.x, y: pos.y, z: pos.z } : { x: 0, y: 0, z: 0 });
+    personality.updateMood('frustrated', 0.9, 'just died');
   });
 
   bot.on('health', () => {
-    // Emergency actions for low health
     if (bot.health < 5 && running) {
       console.log('[Agent] LOW HEALTH! Taking emergency action');
-      // This will be handled by the self-loop's priority system
     }
+  });
+
+  // Log personality events
+  personality.onGreet((username, msg) => {
+    if (config.agent.debug) {
+      console.log(`[Personality] Greeted ${username}: ${msg}`);
+    }
+  });
+
+  personality.onAmbientChat((msg) => {
+    console.log(`[Personality] Ambient: ${msg}`);
   });
 
   return agent;
